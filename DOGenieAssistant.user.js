@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name DO Genie Assistant
-// @version 45.01
+// @version 45.02
 // @namespace https://github.com/edunogueira/DOGenieAssistant/
 // @description dugout-online genie assistant
 // @author n_edu (clubid/112411), mini18 (clubid/99440), lumfurt (clubid/106059), Gleybe (clubid/113526), ernestofv01 (clubid/112729), allandagama (clubid/113643)
@@ -19,6 +19,15 @@
 //page select ----------------------------------------------//
 // Ordem esperada por getOPS na versão clássica; o índice 13 é Positioning.
 const v4StatOrder = ['REF','TCK','PAS','SHT','AGG','ONE','MRK','CRE','DRI','INF','HND','HEA','LSH','PSN','TMW','COM','CRS','FTO','STR','SPD','ECC'];
+// Ordem da grade de atributos na página do jogador (v4), lida coluna a coluna.
+const v4GridOrder = ['REF','ONE','HND','COM','PSN','ECC','AGG','TCK','MRK','HEA','PAS','CRS','CRE','LSH','FTO','DRI','SHT','SPD','STR','INF','TMW'];
+// Rótulos em inglês → chave. Permitem ler a grade pelo nome, sem depender da ordem.
+const v4AttrLabels = {
+    'REFLEXES':'REF','ONE ON ONES':'ONE','HANDLING':'HND','COMMUNICATION':'COM','POSITIONING':'PSN',
+    'ECCENTRICITY':'ECC','AGGRESSION':'AGG','TACKLING':'TCK','MARKING':'MRK','HEADING':'HEA',
+    'PASSING':'PAS','CROSSING':'CRS','CREATIVITY':'CRE','LONG SHOTS':'LSH','FIRST TOUCH':'FTO',
+    'DRIBBLING':'DRI','SHOOTING':'SHT','SPEED':'SPD','STRENGTH':'STR','INFLUENCE':'INF','TEAM WORK':'TMW'
+};
 var page = document.URL;
 var configs = getStorage(localStorage.getItem("DOGenieAssistant.configs")) || {};
 var soundConfig = getSoundStorage(localStorage.getItem("DOGenieAssistant.soundConfig")) || {};
@@ -2730,21 +2739,37 @@ function secondaryClock() {
 function getExp() {
     return Array.from(document.querySelectorAll('[data-do-tooltip], [title]')).map(e => e.getAttribute('data-do-tooltip') || e.title || '').filter(t => /^\d+ XP$/.test(t.trim()));
 }
+// Lê a grade da página do jogador (v4) e devolve { CHAVE: { value, box } }.
+// Usa o rótulo em inglês quando possível; caso contrário, a ordem conhecida da grade.
+function v4PlayerAttrs(root) {
+    const grid = root.querySelector('.do-pd-attrgrid');
+    const cells = Array.from(grid?.querySelectorAll('.do-pd-av') || []);
+    if (cells.length !== v4GridOrder.length) return null;
+    const boxes = cells.map(cell => {
+        // Sobe até o bloco do atributo (nome + valor), sem pegar o grupo inteiro.
+        let box = cell;
+        while (box.parentElement && box.parentElement !== grid &&
+               box.parentElement.querySelectorAll('.do-pd-av').length === 1) box = box.parentElement;
+        return box;
+    });
+    const byLabel = boxes.map(box => v4AttrLabels[box.textContent.replace(/[^A-Za-z]+/g, ' ').trim().toUpperCase()]);
+    const keys = byLabel.every(Boolean) && new Set(byLabel).size === byLabel.length ? byLabel : v4GridOrder;
+    const attrs = {};
+    keys.forEach((key, i) => {
+        const raw = cells[i].textContent.trim();
+        attrs[key] = { value: /^\d+$/.test(raw) ? Number(raw) : NaN, box: boxes[i] };
+    });
+    return attrs;
+}
 function playerDetails() {
     const root = document.querySelector('.do-pd');
     let data, natPos;
     if (root) {
-        // Ordem antiga reconstruída a partir da ordem da grade v4, não de todos os números da página.
-        // Grade v4: Reflexes, One on ones, Handling, Communication, Positioning,
-        // Eccentricity, Aggression, Creativity, Passing, Crossing, Long shots,
-        // First touch, Influence, Speed, Shooting, Dribbling, Heading, Marking,
-        // Tackling, Team work, Strength.
-        const cells = Array.from(root.querySelectorAll('.do-pd-attrgrid .do-pd-av'));
-        if (cells.length !== 21 || cells.some(c => !/^\d+$/.test(c.textContent.trim()))) {
+        const attrs = v4PlayerAttrs(root);
+        data = attrs ? v4StatOrder.map(key => attrs[key].value) : null;
+        if (!data || data.some(value => !Number.isFinite(value))) {
             console.warn('[DO Genie] Atributos incompletos/ocultos; OPS não calculado.'); return;
         }
-        const values = cells.map(c => Number(c.textContent.trim()));
-        data = [0,18,8,14,6,1,17,7,15,12,2,16,10,4,19,3,9,11,20,13,5].map(i => values[i]);
         const code = root.querySelector('.do-pd-head .do-pd-pos')?.textContent.trim();
         natPos = ['GK','DL','DC','DR','ML','MC','MR','FL','FC','FR'].indexOf(code);
     } else {
